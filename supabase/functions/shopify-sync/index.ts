@@ -37,6 +37,9 @@ const LEADING_CODE_RE = /^([0-9]{3,6}[A-Z]?(?:-[0-9]+)?)\s/i;
 const TRAILING_CODE_RE = /\s([0-9]{3,6}[A-Z]?(?:-[0-9]+)?)$/i;
 const ANY_CODE_RE = /(?:^|\s)([0-9]{3,6}[A-Z]?(?:-[0-9]+)?)(?=\s|$)/i;
 const WEBHOOK_TOPICS = ['ORDERS_CREATE', 'REFUNDS_CREATE', 'ORDERS_CANCELLED'];
+// מוצר שאזל בכל המידות מועבר לטיוטה עם התגית הזו, וחוזר לפעיל כשיש שוב מלאי.
+// רק מוצר עם התגית מוחזר — טיוטות שנוצרו או הוסתרו ידנית לא מתפרסמות.
+const OOS_TAG = 'auto-hidden-oos';
 
 // עוצרים לפני מגבלת הזמן של ה-Edge Function; מה שנשאר בתור ימשיך בריצה הבאה
 const TIME_BUDGET_MS = 110_000;
@@ -197,6 +200,7 @@ type Plan = {
   warnings: string[];
   addImage?: string;
   addedMediaId?: string | null;
+  status?: 'DRAFT' | 'ACTIVE';             // הסתרה כשאזל / החזרה כשחזר מלאי
   create?: { tags: string[]; price: string; stock: Record<string, number>; description: string | null; sku: string };
 };
 
@@ -243,12 +247,14 @@ function planProduct(p: any, shopifyProduct: any | null, seasonTags: Set<string>
 
   const variants = shopifyProduct.variants.nodes;
   const seen = new Set<string>();
+  let unitsOnSite = 0;
   for (const v of variants) {
     const size = variantSize(v);
     if (!size) continue;
     seen.add(size);
 
     const want = p.stock[size] ?? 0;
+    unitsOnSite += want;
     const have = Number(v.inventoryQuantity ?? 0);
     if (!v.inventoryItem.tracked) plan.track.push(v.inventoryItem.id);
     if (have !== want || !v.inventoryItem.tracked) {
@@ -295,7 +301,17 @@ function planProduct(p: any, shopifyProduct: any | null, seasonTags: Set<string>
     plan.addImage = p.image_url;
   }
 
-  const changed = plan.stock.length || plan.variantUpdates.length || plan.tagsAdd.length || plan.tagsRemove.length || plan.addImage;
+  // אזל בכל המידות → טיוטה עם תגית; חזר מלאי למוצר שהוסתר כך → פעיל בלי התגית
+  const hiddenByUs = (shopifyProduct.tags || []).some((t: string) => t.toLowerCase() === OOS_TAG);
+  if (seen.size && unitsOnSite <= 0 && shopifyProduct.status === 'ACTIVE') {
+    plan.status = 'DRAFT';
+    if (!hiddenByUs) plan.tagsAdd.push(OOS_TAG);
+  } else if (unitsOnSite > 0 && hiddenByUs) {
+    if (shopifyProduct.status === 'DRAFT') plan.status = 'ACTIVE';
+    plan.tagsRemove.push(OOS_TAG);
+  }
+
+  const changed = plan.stock.length || plan.variantUpdates.length || plan.tagsAdd.length || plan.tagsRemove.length || plan.addImage || plan.status;
   plan.action = changed ? 'update' : 'none';
   return plan;
 }
@@ -394,6 +410,15 @@ async function applyPlan(shop: Shopify, plan: Plan, locationId: string, p: any):
       },
     });
     userErrors(data.inventorySetQuantities, 'עדכון מלאי');
+  }
+
+  // אחרי עדכון המלאי: אם העדכון נדחה (נמכר בינתיים) הריצה נכשלת לפני שינוי הסטטוס
+  if (plan.status) {
+    const data = await shop.gql(`
+      mutation Status($product: ProductUpdateInput!) {
+        productUpdate(product: $product) { userErrors { field message } }
+      }`, { product: { id: plan.shopifyId, status: plan.status } });
+    userErrors(data.productUpdate, plan.status === 'DRAFT' ? 'הסתרת מוצר שאזל' : 'החזרת מוצר לאתר');
   }
 
   if (plan.addImage) plan.addedMediaId = await addImage(shop, plan.shopifyId!, plan.addImage, plan.title || cleanName(plan.model));
@@ -501,6 +526,7 @@ function describe(plan: Plan) {
     tagsRemove: plan.tagsRemove.length ? plan.tagsRemove : undefined,
     untracked: plan.track.length || undefined,
     image: plan.addImage,
+    status: plan.status === 'DRAFT' ? 'מוסתר — אזל בכל המידות' : plan.status === 'ACTIVE' ? 'חוזר לאתר — חזר מלאי' : undefined,
     warnings: plan.warnings.length ? plan.warnings : undefined,
     create: plan.create ? { sku: plan.create.sku, price: plan.create.price, tags: plan.create.tags, units: Object.values(plan.create.stock).reduce((a, b) => a + b, 0) } : undefined,
   };
