@@ -99,12 +99,12 @@ function userErrors(payload: any, what: string) {
 // ── קריאת מצב החנות ─────────────────────────────────────────
 const CATALOG_QUERY = `
 query Catalog($cursor: String) {
-  products(first: 50, after: $cursor) {
+  products(first: 20, after: $cursor) {
     pageInfo { hasNextPage endCursor }
     nodes {
       id title status tags
       mediaCount { count }
-      variants(first: 12) {
+      variants(first: 30) {                   # מוצר עם צבעים: 2 צבעים × 9 מידות
         nodes {
           id sku price inventoryQuantity
           selectedOptions { value }
@@ -207,7 +207,30 @@ type Plan = {
   create?: { tags: string[]; price: string; stock: Record<string, number>; description: string | null; sku: string };
 };
 
-function planProduct(p: any, shopifyProduct: any | null, seasonTags: Set<string>): Plan {
+// מוצר באתר יכול לאחד כמה דגמים מהאפליקציה (למשל צבעים: "3619 חום" ו-"3619 שחור").
+// כל דגם מעדכן רק את הווריאנטים עם בסיס המק"ט שלו; מוצר עם בסיס מק"ט אחד שייך כולו לדגם.
+function ownVariants(p: any, shopifyProduct: any): any[] {
+  const variants = shopifyProduct.variants.nodes;
+  const baseOf = (v: any) => v.sku?.match(SIZE_RE)?.[1]?.toUpperCase() ?? null;
+  const bases = new Set(variants.map(baseOf).filter(Boolean));
+  if (bases.size <= 1) return variants;
+  const mine = new Set([p.sku_base, cleanName(p.model).toUpperCase()].filter(Boolean));
+  return variants.filter((v: any) => mine.has(baseOf(v)));
+}
+
+function unitsFor(p: any, shopifyProduct: any): { units: number; sizes: number } {
+  let units = 0;
+  let sizes = 0;
+  for (const v of ownVariants(p, shopifyProduct)) {
+    const size = variantSize(v);
+    if (!size) continue;
+    sizes++;
+    units += p.stock[size] ?? 0;
+  }
+  return { units, sizes };
+}
+
+function planProduct(p: any, shopifyProduct: any | null, seasonTags: Set<string>, group: any[] = [p]): Plan {
   const plan: Plan = {
     productId: p.id, model: p.model, action: 'none', stock: [], track: [], variantUpdates: [],
     skuFixes: [], tagsAdd: [], tagsRemove: [], warnings: [],
@@ -248,16 +271,14 @@ function planProduct(p: any, shopifyProduct: any | null, seasonTags: Set<string>
   plan.shopifyId = shopifyProduct.id;
   plan.title = shopifyProduct.title;
 
-  const variants = shopifyProduct.variants.nodes;
+  const variants = ownVariants(p, shopifyProduct);
   const seen = new Set<string>();
-  let unitsOnSite = 0;
   for (const v of variants) {
     const size = variantSize(v);
     if (!size) continue;
     seen.add(size);
 
     const want = p.stock[size] ?? 0;
-    unitsOnSite += want;
     const have = Number(v.inventoryQuantity ?? 0);
     if (!v.inventoryItem.tracked) plan.track.push(v.inventoryItem.id);
     if (have !== want || !v.inventoryItem.tracked) {
@@ -300,18 +321,23 @@ function planProduct(p: any, shopifyProduct: any | null, seasonTags: Set<string>
   // תמונה מהאפליקציה רק למוצר שאין בו תמונות שהועלו באתר (כל התמונות שלו הגיעו מהאפליקציה, או שאין בכלל)
   const appImages: Set<string> = p.app_images;
   const mediaCount = Number(shopifyProduct.mediaCount?.count ?? 0);
-  if (p.is_active && p.image_url && !appImages.has(p.image_url) && mediaCount <= appImages.size) {
+  const groupAppImages = group.reduce((n: number, m: any) => n + (m.app_images?.size ?? 0), 0);
+  if (p.is_active && p.image_url && !appImages.has(p.image_url) && mediaCount <= groupAppImages) {
     plan.addImage = p.image_url;
   }
 
   // הסתרה אוטומטית: לא מוצג בקטלוג באפליקציה, או אזל בכל המידות → טיוטה עם תגית.
   // מוחזר לפעיל רק מוצר שהוסתר כך (יש לו אחת התגיות), כשהוא מוצג באפליקציה ויש לו מלאי.
+  // במוצר שמאחד כמה דגמים: מוסתר רק כשכולם מוסתרים באפליקציה, או כשכולם אזלו.
   const hasTag = (tag: string) => (shopifyProduct.tags || []).some((t: string) => t.toLowerCase() === tag);
   const oosTagged = hasTag(OOS_TAG);
   const appTagged = hasTag(APP_HIDDEN_TAG);
   const isLive = shopifyProduct.status === 'ACTIVE';
-  const soldOut = seen.size > 0 && unitsOnSite <= 0;
-  if (!p.is_active) {
+  const shown = group.filter((m: any) => m.is_active);
+  const totals = shown.map((m: any) => unitsFor(m, shopifyProduct));
+  const unitsOnSite = totals.reduce((n: number, t) => n + t.units, 0);
+  const soldOut = totals.some((t) => t.sizes > 0) && unitsOnSite <= 0;
+  if (!shown.length) {
     if (isLive) {
       plan.status = 'DRAFT';
       plan.statusReason = 'app';
@@ -538,6 +564,20 @@ function matchShopifyProducts(catalog: any[], appProducts: any[]) {
   };
 }
 
+// כל הדגמים מהאפליקציה שממופים לאותו מוצר באתר (מוצר עם כמה צבעים)
+function groupByShopifyProduct(appProducts: any[], find: (p: any) => any) {
+  const byProduct = new Map<string, any[]>();
+  for (const p of appProducts) {
+    const sp = find(p);
+    if (!sp) continue;
+    byProduct.set(sp.id, [...(byProduct.get(sp.id) || []), p]);
+  }
+  return (p: any) => {
+    const sp = find(p);
+    return (sp && byProduct.get(sp.id)) || [p];
+  };
+}
+
 function describe(plan: Plan) {
   return {
     model: plan.model,
@@ -648,7 +688,8 @@ Deno.serve(async (req) => {
         loadCatalog(shop), loadAppProducts(sb), loadSeasonTags(sb),
       ]);
       const find = matchShopifyProducts(catalog.products, products);
-      const plans = products.map((p) => planProduct(p, find(p), seasonTags));
+      const groupOf = groupByShopifyProduct(products, find);
+      const plans = products.map((p) => planProduct(p, find(p), seasonTags, groupOf(p)));
       const matched = new Set(plans.filter((pl) => pl.shopifyId).map((pl) => pl.shopifyId));
       const missingCollections = [...new Set(products.filter((p) => p.is_active && p.season_tag).map((p) => p.season_tag))]
         .filter((t) => !catalog.smartTags.has(t!));
@@ -702,13 +743,14 @@ Deno.serve(async (req) => {
         loadCatalog(shop), loadAppProducts(sb), loadSeasonTags(sb),
       ]);
       const find = matchShopifyProducts(catalog.products, allProducts);
+      const groupOf = groupByShopifyProduct(allProducts, find);
       const queued = new Set(ids);
       const products = allProducts.filter((p) => queued.has(p.id));
 
       for (const p of products) {
         if (Date.now() - startedMs > TIME_BUDGET_MS) { summary.remaining++; continue; }
         try {
-          const plan = planProduct(p, find(p), seasonTags);
+          const plan = planProduct(p, find(p), seasonTags, groupOf(p));
           const shopifyId = await applyPlan(shop, plan, catalog.locationId, p);
           if (plan.addImage && shopifyId) {
             await sb.from('shopify_app_images').upsert({
