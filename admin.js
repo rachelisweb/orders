@@ -949,7 +949,6 @@ function renderNewOrderProducts() {
           <button class="btn ghost sm" data-new-order-series="${esc(p.model)}">📦 סריה</button>
         </div>
         ${p.description ? `<div class="product-desc">${esc(p.description)}</div>` : ''}
-        ${siteReserveNote(p)}
         <div class="sizes">
           ${sizes.map((size) => {
             const qty = newOrderCart[p.model]?.[size] || 0;
@@ -2410,7 +2409,6 @@ function openAddOrderModel(orderId) {
         <div class="product-body">
           <div class="product-title">דגם ${esc(product.model)}</div>
           ${product.description ? `<div class="product-desc">${esc(product.description)}</div>` : ''}
-          ${siteReserveNote(product)}
           <div class="sizes">${sizes.map(([size, available]) => `<label class="size">
             ${siteTag(product, size)}
             <span class="lbl">${esc(size)}</span>
@@ -3255,6 +3253,11 @@ function openProfitCustomerExclusions() {
 // ============================================================
 // ── שמירת מלאי לאתר: שריון מול הסיטונאים. האתר ממשיך למכור את כל המלאי. ──
 let stockSiteOnly = false;
+let stockPickMode = false;   // תיבות בחירה מוצגות רק במצב "בחירת דגמים"
+function closeStockMenus() {
+  document.querySelectorAll('.stock-menu.open').forEach((m) => m.classList.remove('open'));
+  document.querySelectorAll('[data-stock-menu][aria-expanded="true"]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+}
 function todayIsrael() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date());
 }
@@ -3292,11 +3295,7 @@ function fmtDateHe(iso) {
 // אזהרה למנהל בבניית הזמנה: יחידות שמורות לאתר עדיין זמינות לו, אבל לקיחה מהן מורידה מהאתר
 function siteTag(p, size) {
   const reserved = siteReserved(p, size);
-  return reserved ? `<span class="site-tag" title="${fmtNum(reserved)} שמורים לאתר">🌐${fmtNum(reserved)}</span>` : '';
-}
-function siteReserveNote(p) {
-  const total = siteReservedTotal(p);
-  return total ? `<div class="small site-note">🌐 ${fmtNum(total)} יח׳ שמורות לאתר — אפשר להוסיף מהן, אבל הן יירדו מהמלאי של האתר</div>` : '';
+  return reserved ? `<span class="site-tag" title="${fmtNum(reserved)} שמורים לאתר — הוספה מהן תוריד מהאתר">🌐${fmtNum(reserved)}</span>` : '';
 }
 
 function openSiteReserve(productId) {
@@ -3427,6 +3426,7 @@ function bulkSiteReserve() {
       await saveSiteReservations(items);
       closeModal();
       picked.clear();
+      stockPickMode = false;
       renderStock();
       toast(mode === 'clear' ? `השמירה בוטלה ב־${fmtNum(chosen.length)} דגמים`
         : `${fmtNum(chosen.length)} דגמים נשמרו לאתר`);
@@ -3530,7 +3530,12 @@ function renderStock() {
 
   box.className = 'stock-cards';
   const allPicked = items.length > 0 && items.every((p) => picked.has(p.id));
-  $('pickAllBtn').textContent = allPicked ? '☐ ניקוי הבחירה' : '☑️ בחר את כל המוצגים';
+  $('pickAllBtn').textContent = allPicked ? '☐ ניקוי' : '☑️ בחר הכל';
+  $('pickAllBtn').hidden = !stockPickMode;
+  $('pickModeBtn').textContent = stockPickMode ? '✕ סיום בחירה' : '☑️ בחירת דגמים';
+  $('pickModeBtn').setAttribute('aria-pressed', String(stockPickMode));
+  $('pickModeBtn').classList.toggle('on', stockPickMode);
+  box.classList.toggle('picking', stockPickMode);
   box.innerHTML = items.map((p) => `
     <div class="product stock-product" data-product="${p.id}">
       <div class="product-img" data-stock-zoom="${p.id}">
@@ -3541,18 +3546,23 @@ function renderStock() {
         <div class="product-top stock-product-top">
           <div>
             <div class="product-title">דגם ${esc(p.model)}</div>
-            <div class="small muted">${esc(p.collections?.name || '')} · <b data-stock-total="${p.id}">${fmtNum(p.total)}</b> יח׳</div>
+            <div class="small muted stock-sub"><span>${esc(p.collections?.name || '')}</span> <span>· <b data-stock-total="${p.id}">${fmtNum(p.total)}</b> יח׳</span></div>
+            ${siteReservedTotal(p)
+              ? `<button class="chip blue site-chip" data-site-reserve="${p.id}"
+                  title="${p.site_reserved_until ? 'משתחרר לסיטונאים ב־' + fmtDateHe(p.site_reserved_until) : 'שמור עד שיימכר באתר'}">🌐 ${fmtNum(siteReservedTotal(p))} שמורים לאתר${p.site_reserved_until ? ' · עד ' + fmtDateHe(p.site_reserved_until).slice(0, 5) : ''}</button>`
+              : ''}
           </div>
           <div class="row stock-product-actions">
-            <label class="row small stock-pick" title="בחירת הדגם לעדכון מחירים">
-              <input type="checkbox" data-pick="${p.id}" ${picked.has(p.id) ? 'checked' : ''}
-                aria-label="בחירת דגם ${esc(p.model)}"> בחירה
-            </label>
-            ${siteReservedTotal(p)
-              ? `<button class="btn sm site-on" data-site-reserve="${p.id}" title="${p.site_reserved_until ? 'משתחרר לסיטונאים ב־' + fmtDateHe(p.site_reserved_until) : 'שמור עד שיימכר באתר'}">🌐 ${fmtNum(siteReservedTotal(p))} שמורים לאתר</button>`
-              : `<button class="btn ghost sm" data-site-reserve="${p.id}">🌐 לאתר</button>`}
-            <button class="btn ghost sm" data-edit="${p.id}">✏️ עריכה</button>
-            <button class="btn danger sm" data-remove-product="${p.id}" aria-label="הסרת דגם ${esc(p.model)}">🗑️ הסרה</button>
+            ${stockPickMode ? `<label class="stock-pick" aria-label="בחירת דגם ${esc(p.model)}">
+              <input type="checkbox" data-pick="${p.id}" ${picked.has(p.id) ? 'checked' : ''}>
+            </label>` : `<div class="menu-wrap">
+              <button class="icon-btn stock-more" data-stock-menu="${p.id}" aria-label="פעולות לדגם ${esc(p.model)}" aria-haspopup="menu">⋮</button>
+              <div class="menu stock-menu" role="menu">
+                <button role="menuitem" data-site-reserve="${p.id}">🌐 ${siteReservedTotal(p) ? 'שמירה לאתר · עריכה' : 'שמירה לאתר'}</button>
+                <button role="menuitem" data-edit="${p.id}">✏️ עריכה</button>
+                <button role="menuitem" class="danger" data-remove-product="${p.id}">🗑️ הסרה</button>
+              </div>
+            </div>`}
           </div>
         </div>
         ${p.description ? `<div class="product-desc">${esc(p.description)}</div>` : ''}
@@ -3570,7 +3580,6 @@ function renderStock() {
           }).join('')}
         </div>
         <div class="stock-product-meta">
-          <span><span class="muted">סה״כ:</span> <b data-stock-total="${p.id}">${fmtNum(p.total)}</b></span>
           <span><span class="muted">עלות:</span> ${p.cost_price > 0 ? fmtMoney(p.cost_price) : '<span class="chip amber">חסר</span>'}</span>
           <span><span class="muted">סיטונאי:</span> ${p.wholesale_price > 0 ? fmtMoney(p.wholesale_price) : '—'}</span>
           <span><span class="muted">קמעונאי:</span> ${p.retail_price > 0 ? fmtMoney(p.retail_price) : '—'}</span>
@@ -3593,6 +3602,23 @@ function renderStock() {
     if (ac) await saveActive(ac);
   };
   box.onclick = (e) => {
+    const more = e.target.closest('[data-stock-menu]');
+    if (more) {
+      e.stopPropagation();
+      const menu = more.nextElementSibling;
+      const wasOpen = menu.classList.contains('open');
+      closeStockMenus();
+      menu.classList.toggle('open', !wasOpen);
+      more.setAttribute('aria-expanded', String(!wasOpen));
+      return;
+    }
+    closeStockMenus();
+    if (stockPickMode && !e.target.closest('input, label, button, [data-stock-zoom]')) {
+      const card = e.target.closest('[data-product]');
+      const box2 = card?.querySelector('[data-pick]');
+      if (box2) { box2.checked = !box2.checked; box2.dispatchEvent(new Event('change', { bubbles: true })); }
+      return;
+    }
     const zoom = e.target.closest('[data-stock-zoom]');
     if (zoom) {
       const product = db.products.find((p) => p.id === zoom.dataset.stockZoom);
@@ -6871,6 +6897,13 @@ function wire() {
   on('bulkPrices', 'click', bulkPrices);
   on('bulkSiteReserve', 'click', bulkSiteReserve);
   on('bulkClear', 'click', () => { picked.clear(); renderStock(); });
+  on('pickModeBtn', 'click', () => {
+    stockPickMode = !stockPickMode;
+    if (!stockPickMode) picked.clear();
+    renderStock();
+  });
+  document.addEventListener('click', (e) => { if (!e.target.closest('.stock-menu')) closeStockMenus(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeStockMenus(); });
   on('pickAllBtn', 'click', () => {
     const items = stockProducts();
     const all = items.length > 0 && items.every((p) => picked.has(p.id));

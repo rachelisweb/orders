@@ -733,7 +733,6 @@ tfoot td { padding: .6rem .7rem; background: var(--surface-3); font-weight: 800;
 .stock-sizes { margin: .65rem 0; }
 /* שמירת מלאי לאתר */
 .size:has(.site-tag) { position: relative; }
-.site-note { color: #1e40af; margin: .2rem 0 .4rem; }
 .site-tag {
   position: absolute; top: -.45rem; left: -.35rem; z-index: 1;
   background: #dbeafe; color: #1e40af; border: 1px solid #93c5fd;
@@ -763,10 +762,31 @@ tfoot td { padding: .6rem .7rem; background: var(--surface-3); font-weight: 800;
 .stock-product-meta .stock-active { margin-inline-start: auto; }
 
 @media (max-width: 520px) {
-  .stock-product-top { align-items: center; }
-  .stock-product-actions { width: 100%; justify-content: flex-start; }
+  .stock-product-top { align-items: flex-start; flex-wrap: nowrap; }
+  .stock-product-actions { width: auto; flex-wrap: nowrap; margin-inline-start: auto; }
   .stock-product-meta .stock-active { margin-inline-start: 0; }
 }
+/* פעולות דגם: תפריט שלוש נקודות + מצב בחירה */
+.btn[hidden] { display: none !important; }
+.stock-product-actions { gap: .4rem; align-items: center; flex-wrap: nowrap; }
+.stock-more { width: 40px; height: 40px; min-height: 40px; font-size: 1.35rem; line-height: 1; color: var(--muted); background: transparent; border: 1px solid transparent; }
+.stock-more:hover, .stock-more[aria-expanded="true"] { background: var(--surface-2); border-color: var(--border); }
+.stock-menu { min-width: 190px; top: calc(100% + .2rem); }
+.stock-product:has(.stock-menu.open) { overflow: visible; position: relative; z-index: 6; }
+.stock-sub span { white-space: nowrap; }
+.site-chip { margin-top: .35rem; cursor: pointer; font: inherit; font-size: .75rem; font-weight: 800; min-height: 30px; white-space: nowrap; }
+.stock-pick { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; cursor: pointer; }
+.stock-pick input { width: 24px; height: 24px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.stock-cards.picking .stock-product { cursor: pointer; }
+.stock-product:has([data-pick]:checked) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.lbl-short { display: none; }
+.stock-product-top > div:first-child { flex: 1; min-width: 0; }
+@media (max-width: 520px) {
+  .lbl-long { display: none; }
+  .lbl-short { display: inline; }
+  #tab-stock .card > h2 .btn { white-space: nowrap; padding-inline: .3rem; font-size: .8rem; }
+}
+#pickModeBtn.on { background: #dbeafe; color: #1e40af; border-color: #93c5fd; }
 
 .order-invoices { border-top: 1px solid var(--border); margin-top: .6rem; padding-top: .6rem; }
 .oi-title { font-weight: 800; font-size: .87rem; margin-bottom: .4rem; }
@@ -1488,15 +1508,28 @@ tr.short td, tr.short { background: #fffbeb; }
 }
 
 /* ── בחירה מרובה במלאי ────────────────────────────────── */
+/* סרגל צף בתחתית המסך — נשאר זמין בזמן גלילה בין הדגמים */
 .bulk-bar {
   display: none;
-  position: sticky; top: 0; z-index: 5;
-  align-items: center; gap: .6rem; flex-wrap: wrap;
-  background: #eff6ff; border: 1px solid #bfdbfe;
-  border-radius: var(--r); padding: .55rem .7rem; margin-bottom: .7rem;
+  position: fixed; z-index: 60;
+  inset-inline: .6rem; bottom: max(.6rem, env(safe-area-inset-bottom));
+  max-width: 880px; margin-inline: auto;
+  align-items: center; gap: .6rem;
+  background: #eff6ff; border: 1px solid #93c5fd;
+  border-radius: var(--r); padding: .5rem .6rem;
+  box-shadow: var(--shadow-lg);
   font-size: .88rem; font-weight: 700; color: #1e40af;
 }
 .bulk-bar.on { display: flex; }
+.bulk-bar #bulkCount { white-space: nowrap; }
+.bulk-actions { display: flex; gap: .4rem; margin-inline-start: auto; overflow-x: auto; scrollbar-width: none; }
+.bulk-actions .btn { white-space: nowrap; flex: 0 0 auto; }
+#tab-stock:has(.bulk-bar.on) #stockList { padding-bottom: 5rem; }
+@media (max-width: 520px) {
+  .bulk-bar { flex-wrap: wrap; gap: .4rem; }
+  .bulk-actions { width: 100%; margin: 0; }
+  .bulk-actions .btn { flex: 1 0 auto; padding-inline: .5rem; }
+}
 td.pick, th.pick { width: 38px; text-align: center; }
 @media (max-width: 780px) {
   .responsive td.pick { justify-content: flex-start; }

@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://res.cloudinary.com" crossorigin>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Assistant:wght@400;600;700;800&display=swap">
-<link rel="stylesheet" href="styles.css?v=20261127-1">
+<link rel="stylesheet" href="styles.css?v=20261127-5">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -139,7 +139,7 @@
     <div class="view" id="tab-stock">
       <div class="card">
         <h2>📦 מלאי <span class="grow"></span>
-          <button class="btn ghost sm" id="manageCollectionsBtn">🗂️ ניהול קולקציות ותצוגת לקוח</button>
+          <button class="btn ghost sm" id="manageCollectionsBtn">🗂️ <span class="lbl-long">ניהול קולקציות ותצוגת לקוח</span><span class="lbl-short">קולקציות</span></button>
           <button class="btn ghost sm" id="exportStock">⬇️ ייצוא</button>
           <button class="btn ghost sm" id="newReturnStock">🔄 קליטת חזרה</button>
           <button class="btn sm" id="addProductBtn">➕ דגם</button>
@@ -154,19 +154,20 @@
             <input type="checkbox" id="stockSortMode"> ✋ מצב סידור (גרירה)
           </label>
           <span class="grow"></span>
-          <!-- הכותרת של הטבלה מוסתרת בנייד, ולכן "בחר הכל" חייב לחיות גם כאן -->
-          <button class="btn ghost sm" id="pickAllBtn">☑️ בחר את כל המוצגים</button>
+          <button class="btn ghost sm" id="pickAllBtn" hidden>☑️ בחר הכל</button>
+          <button class="btn ghost sm" id="pickModeBtn" aria-pressed="false">☑️ בחירת דגמים</button>
         </div>
         <div class="note small" id="sortHint" style="display:none">
           גרור את השורות כדי לשנות את סדר ההצגה בקטלוג. הסדר נשמר אוטומטית.
         </div>
         <div class="bulk-bar" id="bulkBar">
           <span id="bulkCount">0 דגמים נבחרו</span>
-          <span class="grow"></span>
-          <button class="btn sm" id="bulkPrices">💲 הגדרת מחירים</button>
-          <button class="btn ghost sm" id="bulkCollection">🗂️ העברה לקולקציה</button>
-          <button class="btn ghost sm" id="bulkSiteReserve">🌐 שמירה לאתר</button>
-          <button class="btn ghost sm" id="bulkClear">ניקוי הבחירה</button>
+          <div class="bulk-actions">
+            <button class="btn sm" id="bulkPrices">💲 <span class="lbl-long">הגדרת </span>מחירים</button>
+            <button class="btn ghost sm" id="bulkCollection">🗂️ <span class="lbl-long">העברה ל</span>קולקציה</button>
+            <button class="btn ghost sm" id="bulkSiteReserve">🌐 <span class="lbl-long">שמירה </span>לאתר</button>
+            <button class="btn ghost sm" id="bulkClear" aria-label="ניקוי הבחירה">✕</button>
+          </div>
         </div>
         <div id="stockList"></div>
       </div>
@@ -433,7 +434,7 @@
 </div>
 
 <script src="config.js"></script>
-<script type="module" src="admin.js?v=20261127-site-reserve"></script>
+<script type="module" src="admin.js?v=20261127-stock-menu"></script>
 <script src="pwa.js?v=20261105-1"></script>
 </body>
 </html>
