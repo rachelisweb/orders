@@ -731,6 +731,27 @@ tfoot td { padding: .6rem .7rem; background: var(--surface-3); font-weight: 800;
   font-weight: 700; white-space: nowrap;
 }
 .stock-sizes { margin: .65rem 0; }
+/* שמירת מלאי לאתר */
+.size:has(.site-tag) { position: relative; }
+.site-note { color: #1e40af; margin: .2rem 0 .4rem; }
+.site-tag {
+  position: absolute; top: -.45rem; left: -.35rem; z-index: 1;
+  background: #dbeafe; color: #1e40af; border: 1px solid #93c5fd;
+  font-size: .62rem; font-weight: 800; line-height: 1; padding: .15rem .3rem; border-radius: 999px;
+}
+.btn.site-on { background: #dbeafe; color: #1e40af; border-color: #93c5fd; }
+.tab.site-tab:not(.active) { color: #1e40af; }
+.sr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: .5rem; }
+.sr-size { border: 1px solid var(--border); border-radius: 10px; padding: .45rem; text-align: center; }
+.sr-lbl { font-size: .8rem; font-weight: 800; }
+.sr-step { display: flex; align-items: center; justify-content: center; gap: .35rem; margin-top: .3rem; }
+.sr-step .btn { min-width: 36px; padding: 0; font-size: 1.1rem; }
+.sr-qty { min-width: 1.6rem; font-weight: 800; font-size: 1.1rem; font-variant-numeric: tabular-nums; }
+.sr-preview { background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: .6rem .75rem; font-size: .85rem; display: grid; gap: .25rem; }
+.sr-zero { color: var(--danger); font-weight: 800; }
+.sr-choice { display: flex; gap: .6rem; align-items: flex-start; border: 1px solid var(--border); border-radius: 10px; padding: .6rem .75rem; margin-bottom: .5rem; cursor: pointer; }
+.sr-choice:has(input[type=radio]:checked) { border-color: #93c5fd; background: #eff6ff; }
+.sr-choice input[type=radio] { margin-top: .25rem; }
 .stock-sizes .size input { background: var(--surface); }
 .stock-sizes .size input.on { background: #ecfdf5; }
 .stock-product-meta {

@@ -112,6 +112,9 @@ function loadReviewFixtures() {
     { id: '30000000-0000-0000-0000-000000000003', model: '4036A', description: 'סריג דק', image_url: '', collection_id: db.collections[1].id, collections: db.collections[1], wholesale_price: 213, cost_price: 126, retail_price: 426, is_active: true, stock: { M: 4, L: 6, XL: 3 }, total: 13 },
   ];
   db.products.forEach((product) => { product.availableStock = { ...product.stock }; });
+  // תצוגה מקדימה: שמירת מלאי לאתר
+  db.products[0].site_reserved = { S: 2, XXL: 3 };
+  db.products[0].site_reserved_until = new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10);
   const mkItems = (orderId, rows) => rows.map((r, index) => ({
     id: Number(`${String(orderId).slice(-3)}${index + 1}`), order_id: orderId,
     product_id: db.products.find((p) => p.model === r[0])?.id, model: r[0], size: r[1],
@@ -216,7 +219,7 @@ async function loadAll() {
     const [cols, prods, available, orders, customers, customerDetails, invoices, users, emails, settings, rets, retItems, notes, futureCols, demandOrders] =
       await Promise.all([
         sb.from('collections').select('*').order('sort_order'),
-        sb.from('products').select('*, inventory(size, qty), collections(name, slug, icon)').order('sort_order'),
+        sb.from('products').select('*, inventory(size, qty), site_reservations(size, qty, until), collections(name, slug, icon)').order('sort_order'),
         sb.rpc('get_available_inventory'),
         sb.from('orders')
           .select('*, order_items(id, model, size, qty, qty_ordered, unit_price, product_id), customers(name, business_name, phone, phone_numbers, email, email_recipients)')
@@ -247,12 +250,17 @@ async function loadAll() {
       if (!availableByProduct.has(row.product_id)) availableByProduct.set(row.product_id, {});
       availableByProduct.get(row.product_id)[row.size] = Number(row.qty || 0);
     }
-    db.products = (prods.data || []).map((p) => ({
-      ...p,
-      stock: Object.fromEntries((p.inventory || []).map((i) => [i.size, i.qty])),
-      availableStock: availableByProduct.get(p.id) || {},
-      total: (p.inventory || []).reduce((a, i) => a + i.qty, 0),
-    }));
+    db.products = (prods.data || []).map((p) => {
+      const reservations = (p.site_reservations || []).filter((r) => r.qty > 0 && (!r.until || r.until >= todayIsrael()));
+      return {
+        ...p,
+        stock: Object.fromEntries((p.inventory || []).map((i) => [i.size, i.qty])),
+        availableStock: availableByProduct.get(p.id) || {},
+        total: (p.inventory || []).reduce((a, i) => a + i.qty, 0),
+        site_reserved: Object.fromEntries(reservations.map((r) => [r.size, r.qty])),
+        site_reserved_until: reservations.find((r) => r.until)?.until || null,
+      };
+    });
     db.orders    = orders.data || [];
     const customerStats = new Map((customers.data || []).map((c) => [c.id, c]));
     db.customers = (customerDetails.data || []).map((c) => ({ ...customerStats.get(c.id), ...c }));
@@ -941,10 +949,12 @@ function renderNewOrderProducts() {
           <button class="btn ghost sm" data-new-order-series="${esc(p.model)}">📦 סריה</button>
         </div>
         ${p.description ? `<div class="product-desc">${esc(p.description)}</div>` : ''}
+        ${siteReserveNote(p)}
         <div class="sizes">
           ${sizes.map((size) => {
             const qty = newOrderCart[p.model]?.[size] || 0;
             return `<label class="size">
+              ${siteTag(p, size)}
               <span class="lbl">${esc(size)}</span>
               <input type="number" inputmode="numeric" pattern="[0-9]*" min="0" max="${stock[size]}"
                      value="${qty || ''}" placeholder="0" class="${qty > 0 ? 'on' : ''}"
@@ -2400,7 +2410,9 @@ function openAddOrderModel(orderId) {
         <div class="product-body">
           <div class="product-title">דגם ${esc(product.model)}</div>
           ${product.description ? `<div class="product-desc">${esc(product.description)}</div>` : ''}
+          ${siteReserveNote(product)}
           <div class="sizes">${sizes.map(([size, available]) => `<label class="size">
+            ${siteTag(product, size)}
             <span class="lbl">${esc(size)}</span>
             <input type="number" min="0" max="${available}" inputmode="numeric" placeholder="0"
               data-add-order-qty="${esc(product.model)}|${esc(size)}" aria-label="דגם ${esc(product.model)} מידה ${esc(size)}">
@@ -3241,12 +3253,197 @@ function openProfitCustomerExclusions() {
 // ============================================================
 // מלאי
 // ============================================================
+// ── שמירת מלאי לאתר: שריון מול הסיטונאים. האתר ממשיך למכור את כל המלאי. ──
+let stockSiteOnly = false;
+function todayIsrael() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date());
+}
+async function saveSiteReservations(items) {
+  if (MOCK_REVIEW) {
+    items.forEach((it) => {
+      const p = db.products.find((x) => x.id === it.product_id);
+      p.site_reserved = it.sizes;
+      p.site_reserved_until = Object.keys(it.sizes).length ? it.until : null;
+    });
+    return;
+  }
+  if (LOCAL_REVIEW) throw new Error('מצב בדיקה מקומית: השמירה חסומה');
+  const { error } = await sb.rpc('set_site_reservations', { p_items: items });
+  if (error) throw error;
+  items.forEach((it) => {
+    const p = db.products.find((x) => x.id === it.product_id);
+    p.site_reserved = Object.fromEntries(Object.entries(it.sizes)
+      .map(([s, q]) => [s, Math.min(q, Number(p.stock?.[s] || 0))]).filter(([, q]) => q > 0));
+    p.site_reserved_until = Object.keys(p.site_reserved).length ? it.until : null;
+  });
+}
+function siteReserved(p, size) {
+  return Math.min(Number(p.site_reserved?.[size] || 0), Number(p.stock?.[size] || 0));
+}
+function siteReservedTotal(p) {
+  return SIZES.reduce((sum, s) => sum + siteReserved(p, s), 0);
+}
+function fmtDateHe(iso) {
+  if (!iso) return '';
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+// אזהרה למנהל בבניית הזמנה: יחידות שמורות לאתר עדיין זמינות לו, אבל לקיחה מהן מורידה מהאתר
+function siteTag(p, size) {
+  const reserved = siteReserved(p, size);
+  return reserved ? `<span class="site-tag" title="${fmtNum(reserved)} שמורים לאתר">🌐${fmtNum(reserved)}</span>` : '';
+}
+function siteReserveNote(p) {
+  const total = siteReservedTotal(p);
+  return total ? `<div class="small site-note">🌐 ${fmtNum(total)} יח׳ שמורות לאתר — אפשר להוסיף מהן, אבל הן יירדו מהמלאי של האתר</div>` : '';
+}
+
+function openSiteReserve(productId) {
+  const p = db.products.find((x) => x.id === productId);
+  if (!p) return;
+  const sizes = SIZES.filter((s) => Number(p.stock?.[s] || 0) > 0);
+  const draft = Object.fromEntries(sizes.map((s) => [s, siteReserved(p, s)]));
+
+  modal(`🌐 שמירה לאתר · דגם ${p.model}`, `
+    <div class="small muted" style="margin-bottom:.8rem">
+      הכמות השמורה תוצג רק באתר. הסיטונאים יראו את שאר המלאי.
+    </div>
+    ${sizes.length ? `<div class="sr-grid">
+      ${sizes.map((s) => `
+        <div class="sr-size">
+          <div class="sr-lbl">${esc(s)} <span class="muted">· יש ${fmtNum(p.stock[s])}</span></div>
+          <div class="sr-step">
+            <button type="button" class="btn ghost sm" data-sr-dec="${esc(s)}" aria-label="פחות במידה ${esc(s)}">−</button>
+            <span class="sr-qty" data-sr-qty="${esc(s)}">0</span>
+            <button type="button" class="btn ghost sm" data-sr-inc="${esc(s)}" aria-label="יותר במידה ${esc(s)}">+</button>
+          </div>
+        </div>`).join('')}
+    </div>
+    <div class="row" style="margin:.8rem 0">
+      <button type="button" class="btn ghost sm" id="srAll">🌐 כל המלאי לאתר</button>
+      <button type="button" class="btn ghost sm" id="srClear">ניקוי</button>
+    </div>
+    <label class="row small" style="gap:.5rem;margin-bottom:.8rem">
+      📅 לשחרר לסיטונאים ב־
+      <input type="date" id="srUntil" value="${esc(p.site_reserved_until || '')}" style="width:auto">
+      <span class="muted">(לא חובה)</span>
+    </label>
+    <div class="sr-preview" id="srPreview"></div>
+    <div class="row" style="margin-top:1rem">
+      <button type="button" class="btn" id="srSave">שמירה</button>
+      <button type="button" class="btn ghost" data-close-modal>ביטול</button>
+    </div>` : '<div class="empty">אין מלאי בדגם הזה</div>'}
+  `);
+  if (!sizes.length) return;
+
+  const paint = () => {
+    sizes.forEach((s) => {
+      document.querySelector(`[data-sr-qty="${s}"]`).textContent = draft[s];
+      document.querySelector(`[data-sr-dec="${s}"]`).disabled = draft[s] <= 0;
+      document.querySelector(`[data-sr-inc="${s}"]`).disabled = draft[s] >= Number(p.stock[s]);
+    });
+    const total = sizes.reduce((sum, s) => sum + draft[s], 0);
+    const wholesale = sizes.map((s) => {
+      const left = Number(p.stock[s]) - draft[s];
+      return `<span class="${left === 0 ? 'sr-zero' : ''}">${esc(s)} ${fmtNum(left)}</span>`;
+    }).join(' · ');
+    $('srPreview').innerHTML = `
+      <div><span class="muted">סיטונאים יראו:</span> ${wholesale}</div>
+      <div><span class="muted">באתר:</span> ${fmtNum(p.total)} יח׳ <span class="muted">(מתוכן ${fmtNum(total)} שמורות)</span></div>`;
+  };
+  paint();
+
+  $('modalBody').onclick = (e) => {
+    const inc = e.target.closest('[data-sr-inc]');
+    const dec = e.target.closest('[data-sr-dec]');
+    if (inc) { const s = inc.dataset.srInc; draft[s] = Math.min(draft[s] + 1, Number(p.stock[s])); paint(); }
+    if (dec) { const s = dec.dataset.srDec; draft[s] = Math.max(draft[s] - 1, 0); paint(); }
+  };
+  $('srAll').onclick = () => { sizes.forEach((s) => { draft[s] = Number(p.stock[s]); }); paint(); };
+  $('srClear').onclick = () => { sizes.forEach((s) => { draft[s] = 0; }); $('srUntil').value = ''; paint(); };
+  $('srSave').onclick = async () => {
+    const btn = $('srSave');
+    btn.disabled = true;
+    try {
+      await saveSiteReservations([{
+        product_id: p.id,
+        sizes: Object.fromEntries(sizes.filter((s) => draft[s] > 0).map((s) => [s, draft[s]])),
+        until: $('srUntil').value || null,
+      }]);
+      closeModal();
+      renderStock();
+      toast(siteReservedTotal(p) ? `נשמרו ${fmtNum(siteReservedTotal(p))} יח׳ לאתר` : 'השמירה לאתר בוטלה');
+    } catch (err) {
+      btn.disabled = false;
+      toast(friendlyError(err), true);
+    }
+  };
+}
+
+function bulkSiteReserve() {
+  const chosen = db.products.filter((p) => picked.has(p.id));
+  if (!chosen.length) { toast('לא נבחרו דגמים', true); return; }
+  const units = chosen.reduce((sum, p) => sum + Number(p.total || 0), 0);
+  const already = chosen.filter((p) => siteReservedTotal(p) > 0).length;
+
+  modal(`🌐 שמירה לאתר · ${fmtNum(chosen.length)} דגמים`, `
+    <div class="small muted" style="margin-bottom:.6rem">
+      ${chosen.map((p) => `דגם ${esc(p.model)}`).join(' · ')}
+    </div>
+    <label class="sr-choice"><input type="radio" name="srBulkMode" value="all" checked>
+      <span><b>כל המלאי לאתר</b><br><span class="small muted">${fmtNum(units)} יח׳ ייעלמו מהקטלוג של הסיטונאים</span></span></label>
+    <label class="sr-choice"><input type="radio" name="srBulkMode" value="per">
+      <span><b>אותה כמות מכל מידה</b><br><span class="small muted">
+        <input type="number" id="srBulkQty" min="1" step="1" value="1" inputmode="numeric" style="width:70px;height:34px"> יח׳ לכל מידה שיש בה מלאי
+      </span></span></label>
+    <label class="sr-choice"><input type="radio" name="srBulkMode" value="clear">
+      <span><b>ביטול השמירה</b><br><span class="small muted">${already ? `${fmtNum(already)} מהדגמים שמורים כרגע` : 'אף דגם לא שמור כרגע'}</span></span></label>
+    <label class="row small" style="gap:.5rem;margin:.8rem 0">
+      📅 לשחרר לסיטונאים ב־ <input type="date" id="srBulkUntil" style="width:auto"> <span class="muted">(לא חובה)</span>
+    </label>
+    <div class="row" style="margin-top:1rem">
+      <button type="button" class="btn" id="srBulkSave">שמירה</button>
+      <button type="button" class="btn ghost" data-close-modal>ביטול</button>
+    </div>`);
+
+  const pickPer = () => { document.querySelector('[name="srBulkMode"][value="per"]').checked = true; };
+  ['focus', 'click', 'input'].forEach((ev) => $('srBulkQty').addEventListener(ev, pickPer));
+  $('srBulkSave').onclick = async () => {
+    const mode = document.querySelector('[name="srBulkMode"]:checked').value;
+    const perSize = Math.floor(Number($('srBulkQty').value));
+    if (mode === 'per' && !(perSize > 0)) { toast('כמות לא תקינה', true); return; }
+    const until = $('srBulkUntil').value || null;
+    const items = chosen.map((p) => ({
+      product_id: p.id,
+      until: mode === 'clear' ? null : until,
+      sizes: mode === 'clear' ? {} : Object.fromEntries(SIZES
+        .filter((s) => Number(p.stock?.[s] || 0) > 0)
+        .map((s) => [s, mode === 'all' ? Number(p.stock[s]) : Math.min(perSize, Number(p.stock[s]))])),
+    }));
+    const btn = $('srBulkSave');
+    btn.disabled = true;
+    try {
+      await saveSiteReservations(items);
+      closeModal();
+      picked.clear();
+      renderStock();
+      toast(mode === 'clear' ? `השמירה בוטלה ב־${fmtNum(chosen.length)} דגמים`
+        : `${fmtNum(chosen.length)} דגמים נשמרו לאתר`);
+    } catch (err) {
+      btn.disabled = false;
+      toast(friendlyError(err), true);
+    }
+  };
+}
+
 function stockProducts() {
   const q = $('stockSearch').value.trim().toLowerCase();
   const col = $('stockCollection').value;
   return db.products.filter((p) => {
     if (p.retired_at) return false;
-    if (col && p.collection_id !== col) return false;
+    if (stockSiteOnly) { if (!siteReservedTotal(p)) return false; }
+    else if (col && p.collection_id !== col) return false;
     if (!q) return true;
     return p.model.toLowerCase().includes(q) || (p.description || '').toLowerCase().includes(q);
   });
@@ -3263,13 +3460,21 @@ function renderStockCollectionTabs() {
       count: db.products.filter((p) => !p.retired_at && p.collection_id === c.id).length,
     })),
   ];
-  box.innerHTML = tabs.map((tab) => `
-    <button class="tab ${tab.id === selected ? 'active' : ''}" data-stock-collection="${tab.id}">
+  const siteCount = db.products.filter((p) => !p.retired_at && siteReservedTotal(p) > 0).length;
+  const tabHtml = (tab) => `
+    <button class="tab ${!stockSiteOnly && tab.id === selected ? 'active' : ''}" data-stock-collection="${tab.id}">
       ${esc(tab.icon)} ${esc(tab.name)} <span class="tab-count">${fmtNum(tab.count)}</span>
-    </button>`).join('');
+    </button>`;
+  // לשונית "שמור לאתר" תמיד מוצגת, אחרי הקולקציות
+  box.innerHTML = tabs.map(tabHtml).join('') + `
+    <button class="tab site-tab ${stockSiteOnly ? 'active' : ''}" data-stock-site>
+      🌐 שמור לאתר <span class="tab-count">${fmtNum(siteCount)}</span>
+    </button>`;
   box.onclick = (e) => {
+    if (e.target.closest('[data-stock-site]')) { stockSiteOnly = true; renderStock(); return; }
     const button = e.target.closest('[data-stock-collection]');
     if (!button) return;
+    stockSiteOnly = false;
     $('stockCollection').value = button.dataset.stockCollection;
     renderStock();
   };
@@ -3343,6 +3548,9 @@ function renderStock() {
               <input type="checkbox" data-pick="${p.id}" ${picked.has(p.id) ? 'checked' : ''}
                 aria-label="בחירת דגם ${esc(p.model)}"> בחירה
             </label>
+            ${siteReservedTotal(p)
+              ? `<button class="btn sm site-on" data-site-reserve="${p.id}" title="${p.site_reserved_until ? 'משתחרר לסיטונאים ב־' + fmtDateHe(p.site_reserved_until) : 'שמור עד שיימכר באתר'}">🌐 ${fmtNum(siteReservedTotal(p))} שמורים לאתר</button>`
+              : `<button class="btn ghost sm" data-site-reserve="${p.id}">🌐 לאתר</button>`}
             <button class="btn ghost sm" data-edit="${p.id}">✏️ עריכה</button>
             <button class="btn danger sm" data-remove-product="${p.id}" aria-label="הסרת דגם ${esc(p.model)}">🗑️ הסרה</button>
           </div>
@@ -3352,6 +3560,7 @@ function renderStock() {
           ${SIZES.map((s) => {
             const qty = Number(p.stock[s] || 0);
             return `<label class="size">
+              ${siteTag(p, s)}
               <span class="lbl">${esc(s)}</span>
               <input type="number" inputmode="numeric" min="0" step="1"
                 value="${qty > 0 ? qty : ''}" placeholder="0"
@@ -3390,6 +3599,8 @@ function renderStock() {
       if (product?.image_url) modal(`דגם ${product.model}`, imgTag(product.image_url, `דגם ${product.model}`, 900));
       return;
     }
+    const sr = e.target.closest('[data-site-reserve]');
+    if (sr) { openSiteReserve(sr.dataset.siteReserve); return; }
     const ed = e.target.closest('[data-edit]');
     if (ed) editProduct(ed.dataset.edit);
     const remove = e.target.closest('[data-remove-product]');
@@ -6658,6 +6869,7 @@ function wire() {
   on('stockSortMode', 'change', (e) => { stockSortMode = e.target.checked; renderStock(); });
   on('addProductBtn', 'click', () => editProduct(null));
   on('bulkPrices', 'click', bulkPrices);
+  on('bulkSiteReserve', 'click', bulkSiteReserve);
   on('bulkClear', 'click', () => { picked.clear(); renderStock(); });
   on('pickAllBtn', 'click', () => {
     const items = stockProducts();
