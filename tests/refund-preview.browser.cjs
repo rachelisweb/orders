@@ -73,6 +73,9 @@ async function main() {
         notification_emails: 'emails', returns: 'returns', return_items: 'returnItems',
         future_order_collections: 'futureCollections',
       };
+      if (table === 'rpc/admin_get_product_prices') {
+        return route.fulfill({ json: (data?.products || []).map(({ id, cost_price, wholesale_price }) => ({ id, cost_price, wholesale_price })) });
+      }
       if (req.method() !== 'GET') assert.equal(table, 'rpc/get_available_inventory');
       return route.fulfill({ json: data?.[tables[table]] || [] });
     });

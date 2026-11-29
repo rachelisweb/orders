@@ -216,10 +216,12 @@ async function loadAll() {
   const requestId = ++loadAllRequestId;
   $('headerSub').textContent = 'טוען…';
   try {
-    const [cols, prods, available, orders, customers, customerDetails, invoices, users, emails, settings, rets, retItems, notes, futureCols, demandOrders] =
+    const [cols, prods, prices, available, orders, customers, customerDetails, invoices, users, emails, settings, rets, retItems, notes, futureCols, demandOrders] =
       await Promise.all([
         sb.from('collections').select('*').order('sort_order'),
-        sb.from('products').select('*, inventory(size, qty), site_reservations(size, qty, until), collections(name, slug, icon)').order('sort_order'),
+        // מחירי עלות וסיטונאי לא נקראים מהטבלה (חסומים ללקוחות) — הם מגיעים מפונקציה למנהלים בלבד.
+        sb.from('products').select('id, model, description, image_url, collection_id, is_active, retail_price, sort_order, retired_at, created_at, updated_at, inventory(size, qty), site_reservations(size, qty, until), collections(name, slug, icon)').order('sort_order'),
+        sb.rpc('admin_get_product_prices'),
         sb.rpc('get_available_inventory'),
         sb.from('orders')
           .select('*, order_items(id, model, size, qty, qty_ordered, unit_price, product_id), customers(name, business_name, phone, phone_numbers, email, email_recipients)')
@@ -237,7 +239,7 @@ async function loadAll() {
         sb.from('demand_customer_orders').select('model, customer_keys'),
       ]);
 
-    for (const r of [cols, prods, available, orders, customers, customerDetails, invoices, users, emails, settings, rets, retItems, notes, futureCols, demandOrders]) {
+    for (const r of [cols, prods, prices, available, orders, customers, customerDetails, invoices, users, emails, settings, rets, retItems, notes, futureCols, demandOrders]) {
       if (r.error) throw r.error;
     }
     // A newer refresh already started. Do not let this older response paint
@@ -250,10 +252,14 @@ async function loadAll() {
       if (!availableByProduct.has(row.product_id)) availableByProduct.set(row.product_id, {});
       availableByProduct.get(row.product_id)[row.size] = Number(row.qty || 0);
     }
+    const pricesByProduct = new Map((prices.data || []).map((row) => [row.id, row]));
     db.products = (prods.data || []).map((p) => {
+      const price = pricesByProduct.get(p.id);
       const reservations = (p.site_reservations || []).filter((r) => r.qty > 0 && (!r.until || r.until >= todayIsrael()));
       return {
         ...p,
+        cost_price: price?.cost_price ?? null,
+        wholesale_price: price?.wholesale_price ?? null,
         stock: Object.fromEntries((p.inventory || []).map((i) => [i.size, i.qty])),
         availableStock: availableByProduct.get(p.id) || {},
         total: (p.inventory || []).reduce((a, i) => a + i.qty, 0),
